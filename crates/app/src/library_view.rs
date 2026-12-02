@@ -123,7 +123,7 @@ impl LibraryView {
                         ui.label(RichText::new("Folders").size(11.0).color(theme::TEXT_DIM));
                         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                             for (folder, count) in folders {
-                                let basename = folder.file_name().map(|name| name.to_string_lossy()).unwrap_or_else(|| folder.to_string_lossy().into_owned());
+                                let basename = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| folder.to_string_lossy().into_owned());
                                 let duplicate_name = folders.keys().filter(|other| other.file_name().is_some_and(|name| name == folder.file_name().unwrap_or_default())).count() > 1;
                                 let name = if duplicate_name { folder.to_string_lossy().into_owned() } else { basename };
                                 let response = ui.selectable_label(self.folder.as_ref() == Some(folder), format!("{name}  ({count})"));

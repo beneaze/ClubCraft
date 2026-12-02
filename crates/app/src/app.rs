@@ -3,7 +3,7 @@ use crate::library_view::{LibraryAction, LibraryView};
 use crate::theme;
 use clubcraft_core::{Analysis, Library, Track, TrackId};
 use eframe::egui::{self, RichText};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum View {
@@ -34,6 +34,7 @@ pub struct Shared {
     pub stem_regions: HashMap<TrackId, Vec<(f64, f64)>>,
     /// Model of those parts (Fast for playback, the export quality after an export).
     pub stem_regions_model: HashMap<TrackId, String>,
+    pub folders: BTreeMap<std::path::PathBuf, usize>,
 }
 
 /// Identity of a region separation job: the track and its parts to 0.1 s.
@@ -68,6 +69,14 @@ impl Shared {
 
     pub fn reload(&mut self, lib: &Library) {
         self.tracks = lib.tracks().unwrap_or_default();
+        self.folders.clear();
+        for track in &self.tracks {
+            let mut folder = track.path.parent();
+            while let Some(parent) = folder {
+                *self.folders.entry(parent.to_path_buf()).or_insert(0) += 1;
+                folder = parent.parent();
+            }
+        }
         self.by_id = self.tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
         self.analyses = lib.all_analyses().unwrap_or_default();
         self.playlists = lib.playlists().unwrap_or_default();
