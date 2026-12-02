@@ -5,7 +5,8 @@ use crate::theme;
 use clubcraft_core::{Analysis, Track, TrackId};
 use eframe::egui::{self, Color32, RichText};
 use egui_extras::{Column, TableBuilder};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SortBy {
@@ -19,6 +20,7 @@ pub enum SortBy {
 
 pub struct LibraryView {
     pub search: String,
+    pub folder: Option<PathBuf>,
     pub sort: SortBy,
     pub ascending: bool,
     pub selected: HashSet<TrackId>,
@@ -33,7 +35,7 @@ pub struct LibraryView {
 
 impl Default for LibraryView {
     fn default() -> Self {
-        LibraryView { search: String::new(), sort: SortBy::Artist, ascending: true, selected: HashSet::new(), last_clicked: None, playlist: None, mix: None, mix_ordered: false }
+        LibraryView { search: String::new(), folder: None, sort: SortBy::Artist, ascending: true, selected: HashSet::new(), last_clicked: None, playlist: None, mix: None, mix_ordered: false }
     }
 }
 
@@ -58,7 +60,15 @@ pub fn matches(t: &Track, q: &str) -> bool {
     if q.is_empty() {
         return true;
     }
-    let hay = format!("{} {} {} {}", t.artist, t.title, t.album, t.genre).to_lowercase();
+    let hay = format!(
+        "{} {} {} {} {}",
+        t.artist,
+        t.title,
+        t.album,
+        t.genre,
+        t.path.to_string_lossy()
+    )
+    .to_lowercase();
     q.to_lowercase().split_whitespace().all(|w| hay.contains(w))
 }
 
@@ -69,7 +79,10 @@ impl LibraryView {
             Some(v) => Some(v.iter().copied().collect()),
             None => self.playlist.and_then(|p| sh.playlist_tracks.get(&p)).map(|v| v.iter().copied().collect()),
         };
-        let mut v: Vec<&Track> = sh.tracks.iter().filter(|t| matches(t, &self.search) && ids.as_ref().is_none_or(|s| s.contains(&t.id))).collect();
+        let mut v: Vec<&Track> = sh.tracks.iter().filter(|t| {
+            let in_folder = self.folder.as_ref().is_none_or(|folder| t.path.parent() == Some(folder.as_path()));
+            matches(t, &self.search) && in_folder && ids.as_ref().is_none_or(|s| s.contains(&t.id))
+        }).collect();
         let an = &sh.analyses;
         let bpm = |t: &Track| an.get(&t.id).and_then(|a| a.bpm()).or(t.tag_bpm).unwrap_or(0.0);
         let key = |t: &Track| an.get(&t.id).and_then(|a| a.key).map(|k| k.camelot_number() as i32 * 2 + (!k.minor) as i32).unwrap_or(99);
@@ -94,10 +107,44 @@ impl LibraryView {
     /// Draw the table. `compact` hides less important columns (used under the decks).
     pub fn ui(&mut self, ui: &mut egui::Ui, sh: &Shared, compact: bool, actions: &mut Vec<LibraryAction>) {
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("🔍 Search artist, title, genre…").desired_width(260.0));
+            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("🔍 Search artist, title, genre, folder…").desired_width(260.0));
             if !self.search.is_empty() && ui.small_button("✕").clicked() {
                 self.search.clear();
             }
+            ui.separator();
+            let mut folders: BTreeMap<PathBuf, usize> = BTreeMap::new();
+            for track in &sh.tracks {
+                if let Some(parent) = track.path.parent() {
+                    *folders.entry(parent.to_path_buf()).or_insert(0) += 1;
+                }
+            }
+            let folder_label = self.folder.as_ref()
+                .and_then(|folder| folder.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "All folders".to_string());
+            egui::ComboBox::from_id_salt(("folder", compact))
+                .selected_text(crate::studio::truncate(&folder_label, 34))
+                .width(180.0)
+                .show_ui(ui, |ui| {
+                    ui.set_min_width(260.0);
+                    if ui.selectable_label(self.folder.is_none(), "All folders").clicked() {
+                        self.folder = None;
+                    }
+                    if !folders.is_empty() {
+                        ui.separator();
+                        ui.label(RichText::new("Folders").size(11.0).color(theme::TEXT_DIM));
+                        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                            for (folder, count) in folders {
+                                let name = folder.file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| folder.to_string_lossy().into_owned());
+                                if ui.selectable_label(self.folder.as_ref() == Some(&folder), format!("{name}  ({count})")).clicked() {
+                                    self.folder = Some(folder);
+                                }
+                            }
+                        });
+                    }
+                });
             ui.separator();
             let label = match (self.mix, self.playlist) {
                 (Some(m), _) => sh.mix_tracks.iter().find(|x| x.0 == m).map(|x| x.1.clone()).unwrap_or_default(),
@@ -134,7 +181,7 @@ impl LibraryView {
                     });
                 }
             });
-            let n = if self.mix.is_some() || self.playlist.is_some() || !self.search.is_empty() { self.visible(sh).len() } else { sh.tracks.len() };
+            let n = if self.mix.is_some() || self.playlist.is_some() || self.folder.is_some() || !self.search.is_empty() { self.visible(sh).len() } else { sh.tracks.len() };
             ui.label(RichText::new(format!("{n} tracks")).color(theme::TEXT_DIM));
         });
         sh.preview.label(ui);
@@ -347,5 +394,41 @@ mod preview_tests {
             let expected = if compact { crate::preview::PreviewSource::LiveBrowser { playlist: None, mix: None } } else { crate::preview::PreviewSource::Library { playlist: None, mix: None } };
             assert_eq!(item.source, expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn search_matches_folder_name() {
+        let track = Track {
+            title: "Midnight".into(),
+            artist: "Example".into(),
+            path: "/music/House Sessions/Track.mp3".into(),
+            ..Default::default()
+        };
+
+        assert!(matches(&track, "house sessions"));
+        assert!(matches(&track, "Track.mp3"));
+        assert!(!matches(&track, "dnb"));
+    }
+
+    #[test]
+    fn folder_filter_matches_parent_directory() {
+        let sh = Shared {
+            tracks: vec![
+                Track { id: 1, title: "One".into(), path: "/music/House/One.mp3".into(), ..Default::default() },
+                Track { id: 2, title: "Two".into(), path: "/music/Techno/Two.mp3".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let mut view = LibraryView::default();
+        view.folder = Some("/music/House".into());
+
+        let visible = view.visible(&sh);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].id, 1);
     }
 }
