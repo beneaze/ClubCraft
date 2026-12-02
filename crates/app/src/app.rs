@@ -35,6 +35,7 @@ pub struct Shared {
     /// Model of those parts (Fast for playback, the export quality after an export).
     pub stem_regions_model: HashMap<TrackId, String>,
     pub folders: BTreeMap<std::path::PathBuf, usize>,
+    pub folder_name_counts: HashMap<String, usize>,
 }
 
 /// Identity of a region separation job: the track and its parts to 0.1 s.
@@ -70,12 +71,17 @@ impl Shared {
     pub fn reload(&mut self, lib: &Library) {
         self.tracks = lib.tracks().unwrap_or_default();
         self.folders.clear();
+        self.folder_name_counts.clear();
         for track in &self.tracks {
             let mut folder = track.path.parent();
             while let Some(parent) = folder {
                 *self.folders.entry(parent.to_path_buf()).or_insert(0) += 1;
                 folder = parent.parent();
             }
+        }
+        for folder in self.folders.keys() {
+            let name = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| folder.to_string_lossy().into_owned());
+            *self.folder_name_counts.entry(name).or_insert(0) += 1;
         }
         self.by_id = self.tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
         self.analyses = lib.all_analyses().unwrap_or_default();
