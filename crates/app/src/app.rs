@@ -36,6 +36,7 @@ pub struct Shared {
     pub stem_regions_model: HashMap<TrackId, String>,
     pub folders: BTreeMap<std::path::PathBuf, usize>,
     pub folder_name_counts: HashMap<String, usize>,
+    pub library_root: Option<std::path::PathBuf>,
 }
 
 /// Identity of a region separation job: the track and its parts to 0.1 s.
@@ -83,15 +84,20 @@ impl Shared {
                 common_folder = folder.parent().map(std::path::Path::to_path_buf);
             }
         }
+        if common_folder.as_deref().is_some_and(|folder| folder.parent().is_none()) {
+            common_folder = None;
+        }
+        self.library_root = common_folder.clone();
 
         for track in &self.tracks {
             let mut folder = track.path.parent();
             while let Some(parent) = folder {
                 *self.folders.entry(parent.to_path_buf()).or_insert(0) += 1;
-                if common_folder.as_deref() == Some(parent) {
-                    break;
+                match common_folder.as_deref() {
+                    Some(common) if parent == common => break,
+                    Some(_) => folder = parent.parent(),
+                    None => break,
                 }
-                folder = parent.parent();
             }
         }
         for folder in self.folders.keys() {
@@ -1366,7 +1372,7 @@ impl App {
 
     /// The app header: window buttons (macOS), mark and name, the view switcher in the middle,
     /// background jobs and tools on the right. Empty space drags the window; a double click
-       /// zooms it.
+    /// zooms it.
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         use egui::{pos2, vec2, Align2, FontId, Rect, Sense, Stroke};
         let full = ui.max_rect();
@@ -1697,5 +1703,6 @@ mod tests {
         assert_eq!(sh.folders.get(std::path::Path::new("/music/House")).copied(), Some(1));
         assert_eq!(sh.folders.get(std::path::Path::new("/music/Techno")).copied(), Some(1));
         assert!(!sh.folders.contains_key(std::path::Path::new("/")));
+        assert_eq!(sh.library_root.as_deref(), Some(std::path::Path::new("/music")));
     }
 }

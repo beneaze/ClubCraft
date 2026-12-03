@@ -125,7 +125,16 @@ impl LibraryView {
                             for (folder, count) in folders {
                                 let basename = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| folder.to_string_lossy().into_owned());
                                 let duplicate_name = sh.folder_name_counts.get(&basename).copied().unwrap_or(0) > 1;
-                                let name = if duplicate_name { folder.to_string_lossy().into_owned() } else { basename };
+                                let name = if duplicate_name {
+                                    sh.library_root
+                                        .as_ref()
+                                        .and_then(|root| folder.strip_prefix(root).ok())
+                                        .filter(|relative| !relative.as_os_str().is_empty())
+                                        .map(|relative| relative.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| basename.clone())
+                                } else {
+                                    basename
+                                };
                                 let response = ui.selectable_label(self.folder.as_ref() == Some(folder), format!("{name}  ({count})"));
                                 let clicked = response.clicked();
                                 response.on_hover_text(folder.to_string_lossy());
