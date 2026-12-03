@@ -92,11 +92,16 @@ impl Shared {
         for track in &self.tracks {
             let mut folder = track.path.parent();
             while let Some(parent) = folder {
+                if parent.parent().is_none() {
+                    break;
+                }
+                if common_folder.as_deref() == Some(parent) {
+                    break;
+                }
                 *self.folders.entry(parent.to_path_buf()).or_insert(0) += 1;
                 match common_folder.as_deref() {
-                    Some(common) if parent == common => break,
                     Some(_) => folder = parent.parent(),
-                    None => break,
+                    None => folder = parent.parent(),
                 }
             }
         }
@@ -1362,6 +1367,9 @@ impl App {
             }
             "stop-jobs" => self.jobs.cancel_all(),
             "process-all" => {
+
+
+
                 for t in &self.sh.tracks {
                     self.jobs.process_with_stems(t.id, false);
                 }
@@ -1377,6 +1385,7 @@ impl App {
         use egui::{pos2, vec2, Align2, FontId, Rect, Sense, Stroke};
         let full = ui.max_rect();
         let p = ui.painter().clone();
+        // window drag area (widgets placed later take the pointer first)
         let bg = ui.interact(full, ui.id().with("header-drag"), Sense::click_and_drag());
         if bg.drag_started() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -1388,12 +1397,13 @@ impl App {
         p.line_segment([full.left_bottom(), full.right_bottom()], Stroke::new(1.0, theme::HEADER_LINE));
         let cy = full.center().y;
 
+        // ---- left / centre / right
         let x0 = full.left() + crate::window_chrome::LIGHTS_W + 6.0;
         let mut left = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(x0, full.top()), pos2(full.center().x - 200.0, full.bottom()))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         left.spacing_mut().item_spacing.x = 9.0;
         crate::widgets::logo_mark(&mut left, 24.0, theme::TEXT);
         left.label(RichText::new("ClubCraft").size(15.0).strong().color(theme::TEXT));
-
+         // ---- centre: view switcher (segmented control)
         let views = [(View::Home, "Home", "⌘1"), (View::Library, "Library", "⌘2"), (View::Studio, "Studio", "⌘3"), (View::Live, "Live", "⌘4")];
         let (seg_w, seg_h, pad) = (92.0, 28.0, 3.0);
         let track = Rect::from_center_size(pos2(full.center().x, cy), vec2(seg_w * views.len() as f32 + 2.0 * pad, seg_h + 2.0 * pad));
@@ -1414,7 +1424,7 @@ impl App {
                 self.view = v;
             }
         }
-
+        // ---- right: jobs, stems, add music, settings
         let mut right = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(track.right() + 24.0, full.top()), pos2(full.right() - 14.0, full.bottom()))).layout(egui::Layout::right_to_left(egui::Align::Center)));
         right.spacing_mut().item_spacing.x = 8.0;
         let ui = &mut right;
@@ -1427,6 +1437,7 @@ impl App {
                 self.jobs.import(folders, true);
             }
         }
+        // stems: quality and background separation in one compact menu
         ui.add_space(2.0);
         let p2 = &mut self.prefs;
         let q = match p2.stem_quality.as_str() {
@@ -1441,6 +1452,7 @@ impl App {
         };
         let qe = name(&p2.export_stem_quality);
         let both = if qe == q { q.to_string() } else { format!("{q} · export {qe}") };
+        // stems: quality and background separation in one compact menu
         let label = RichText::new(format!("Stems · {both}{}", if p2.separate_stems { " · auto" } else { "" })).size(12.5).color(theme::TEXT_DIM);
         ui.menu_button(label, |ui| {
             ui.set_min_width(300.0);
@@ -1699,10 +1711,37 @@ mod tests {
         let mut sh = Shared::default();
         sh.reload(&lib);
 
-        assert_eq!(sh.folders.get(std::path::Path::new("/music")).copied(), Some(2));
+        assert_eq!(sh.folders.get(std::path::Path::new("/music")).copied(), None);
         assert_eq!(sh.folders.get(std::path::Path::new("/music/House")).copied(), Some(1));
         assert_eq!(sh.folders.get(std::path::Path::new("/music/Techno")).copied(), Some(1));
         assert!(!sh.folders.contains_key(std::path::Path::new("/")));
         assert_eq!(sh.library_root.as_deref(), Some(std::path::Path::new("/music")));
+    }
+
+    #[test]
+    fn reload_walks_folders_with_no_common_library_root() {
+        let lib = Library::in_memory().unwrap();
+        for (id, path) in [
+            (1, "/Users/x/Music/House/2023/One.mp3"),
+            (2, "/Volumes/USB/House/2024/Two.mp3"),
+        ] {
+            lib.upsert_track(&Track {
+                id,
+                path: path.into(),
+                hash: format!("hash-{id}"),
+                ..Default::default()
+            }).unwrap();
+        }
+
+        let mut sh = Shared::default();
+        sh.reload(&lib);
+
+        assert_eq!(sh.library_root, None);
+        assert!(!sh.folders.contains_key(std::path::Path::new("/")));
+        assert_eq!(sh.folders.get(std::path::Path::new("/Users/x/Music/House/2023")).copied(), Some(1));
+        assert_eq!(sh.folders.get(std::path::Path::new("/Users/x/Music/House")).copied(), Some(1));
+        assert_eq!(sh.folders.get(std::path::Path::new("/Volumes/USB/House/2024")).copied(), Some(1));
+        assert_eq!(sh.folders.get(std::path::Path::new("/Volumes/USB/House")).copied(), Some(1));
+        assert_eq!(sh.folder_name_counts.get("House").copied(), Some(2));
     }
 }

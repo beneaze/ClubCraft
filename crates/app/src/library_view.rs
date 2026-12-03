@@ -131,7 +131,7 @@ impl LibraryView {
                                         .and_then(|root| folder.strip_prefix(root).ok())
                                         .filter(|relative| !relative.as_os_str().is_empty())
                                         .map(|relative| relative.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| basename.clone())
+                                        .unwrap_or_else(|| folder.to_string_lossy().into_owned())
                                 } else {
                                     basename
                                 };
