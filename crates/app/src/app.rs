@@ -34,6 +34,8 @@ pub struct Shared {
     pub stem_regions: HashMap<TrackId, Vec<(f64, f64)>>,
     /// Model of those parts (Fast for playback, the export quality after an export).
     pub stem_regions_model: HashMap<TrackId, String>,
+    /// Folders of the tracks for the library's folder filter, parents before subfolders.
+    pub folders: Vec<crate::folders::Folder>,
 }
 
 /// Identity of a region separation job: the track and its parts to 0.1 s.
@@ -69,6 +71,7 @@ impl Shared {
     pub fn reload(&mut self, lib: &Library) {
         self.tracks = lib.tracks().unwrap_or_default();
         self.by_id = self.tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+        self.folders = crate::folders::folders(&self.tracks);
         self.analyses = lib.all_analyses().unwrap_or_default();
         self.playlists = lib.playlists().unwrap_or_default();
         self.playlist_tracks = self.playlists.iter().map(|(id, _)| (*id, lib.playlist_tracks(*id).unwrap_or_default())).collect();

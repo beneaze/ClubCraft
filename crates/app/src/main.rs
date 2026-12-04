@@ -9,6 +9,7 @@ mod curve_edit;
 mod window_chrome;
 mod devctl;
 mod extract;
+mod folders;
 mod home;
 mod importer;
 mod interop;
