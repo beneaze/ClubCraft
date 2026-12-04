@@ -106,44 +106,33 @@ impl LibraryView {
                 self.search.clear();
             }
             ui.separator();
-            let folders = &sh.folders;
-            let folder_label = self.folder.as_ref()
-                .map(|folder| folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| folder.to_string_lossy().into_owned()))
-                .unwrap_or_else(|| "All folders".to_string());
-            egui::ComboBox::from_id_salt(("folder", compact))
-                .selected_text(crate::studio::truncate(&folder_label, 34))
-                .width(180.0)
-                .show_ui(ui, |ui| {
+            // A folder that is no longer listed (its tracks were removed) would leave an empty table.
+            let chosen = self.folder.as_ref().and_then(|p| sh.folders.iter().find(|f| &f.path == p));
+            if chosen.is_none() {
+                self.folder = None;
+            }
+            if !sh.folders.is_empty() {
+                let label = chosen.map_or("All folders", |f| f.name.as_str());
+                egui::ComboBox::from_id_salt(("folder", compact)).selected_text(crate::studio::truncate(label, 34)).width(180.0).show_ui(ui, |ui| {
                     ui.set_min_width(260.0);
                     if ui.selectable_label(self.folder.is_none(), "All folders").clicked() {
                         self.folder = None;
                     }
-                    if !folders.is_empty() {
-                        ui.separator();
-                        ui.label(RichText::new("Folders").size(11.0).color(theme::TEXT_DIM));
-                        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                            for (folder, count) in folders {
-                                let basename = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| folder.to_string_lossy().into_owned());
-                                let duplicate_name = sh.folder_name_counts.get(&basename).copied().unwrap_or(0) > 1;
-                                let name = if duplicate_name {
-                                    sh.library_root
-                                        .as_ref()
-                                        .and_then(|root| folder.strip_prefix(root).ok())
-                                        .filter(|relative| !relative.as_os_str().is_empty())
-                                        .map(|relative| relative.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| folder.to_string_lossy().into_owned())
-                                } else {
-                                    basename
-                                };
-                                let response = ui.selectable_label(self.folder.as_ref() == Some(folder), format!("{name}  ({count})"));
-                                let clicked = response.clicked();
-                                response.on_hover_text(folder.to_string_lossy());
-                                if clicked { self.folder = Some(folder.clone()); }
-                            }
-                        });
-                    }
+                    ui.separator();
+                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                        for f in &sh.folders {
+                            ui.horizontal(|ui| {
+                                ui.add_space(f.depth as f32 * theme::FOLDER_INDENT);
+                                let resp = ui.selectable_label(self.folder.as_ref() == Some(&f.path), format!("{}  ({})", f.name, f.tracks));
+                                if resp.on_hover_text(f.path.to_string_lossy()).clicked() {
+                                    self.folder = Some(f.path.clone());
+                                }
+                            });
+                        }
+                    });
                 });
-            ui.separator();
+                ui.separator();
+            }
             let label = match (self.mix, self.playlist) {
                 (Some(m), _) => sh.mix_tracks.iter().find(|x| x.0 == m).map(|x| x.1.clone()).unwrap_or_default(),
                 (None, Some(p)) => sh.playlists.iter().find(|x| x.0 == p).map(|x| x.1.clone()).unwrap_or_default(),

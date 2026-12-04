@@ -3,7 +3,7 @@ use crate::library_view::{LibraryAction, LibraryView};
 use crate::theme;
 use clubcraft_core::{Analysis, Library, Track, TrackId};
 use eframe::egui::{self, RichText};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum View {
@@ -34,9 +34,8 @@ pub struct Shared {
     pub stem_regions: HashMap<TrackId, Vec<(f64, f64)>>,
     /// Model of those parts (Fast for playback, the export quality after an export).
     pub stem_regions_model: HashMap<TrackId, String>,
-    pub folders: BTreeMap<std::path::PathBuf, usize>,
-    pub folder_name_counts: HashMap<String, usize>,
-    pub library_root: Option<std::path::PathBuf>,
+    /// Folders of the tracks for the library's folder filter, parents before subfolders.
+    pub folders: Vec<crate::folders::Folder>,
 }
 
 /// Identity of a region separation job: the track and its parts to 0.1 s.
@@ -71,45 +70,8 @@ impl Shared {
 
     pub fn reload(&mut self, lib: &Library) {
         self.tracks = lib.tracks().unwrap_or_default();
-        self.folders.clear();
-        self.folder_name_counts.clear();
-
-        let mut common_folder = self.tracks.first().and_then(|track| track.path.parent().map(std::path::Path::to_path_buf));
-        for track in self.tracks.iter().skip(1) {
-            let Some(track_folder) = track.path.parent() else { continue };
-            while let Some(folder) = common_folder.as_deref() {
-                if track_folder.starts_with(folder) {
-                    break;
-                }
-                common_folder = folder.parent().map(std::path::Path::to_path_buf);
-            }
-        }
-        if common_folder.as_deref().is_some_and(|folder| folder.parent().is_none()) {
-            common_folder = None;
-        }
-        self.library_root = common_folder.clone();
-
-        for track in &self.tracks {
-            let mut folder = track.path.parent();
-            while let Some(parent) = folder {
-                if parent.parent().is_none() {
-                    break;
-                }
-                if common_folder.as_deref() == Some(parent) {
-                    break;
-                }
-                *self.folders.entry(parent.to_path_buf()).or_insert(0) += 1;
-                match common_folder.as_deref() {
-                    Some(_) => folder = parent.parent(),
-                    None => folder = parent.parent(),
-                }
-            }
-        }
-        for folder in self.folders.keys() {
-            let name = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| folder.to_string_lossy().into_owned());
-            *self.folder_name_counts.entry(name).or_insert(0) += 1;
-        }
         self.by_id = self.tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+        self.folders = crate::folders::folders(&self.tracks);
         self.analyses = lib.all_analyses().unwrap_or_default();
         self.playlists = lib.playlists().unwrap_or_default();
         self.playlist_tracks = self.playlists.iter().map(|(id, _)| (*id, lib.playlist_tracks(*id).unwrap_or_default())).collect();
@@ -1367,9 +1329,6 @@ impl App {
             }
             "stop-jobs" => self.jobs.cancel_all(),
             "process-all" => {
-
-
-
                 for t in &self.sh.tracks {
                     self.jobs.process_with_stems(t.id, false);
                 }
@@ -1397,13 +1356,14 @@ impl App {
         p.line_segment([full.left_bottom(), full.right_bottom()], Stroke::new(1.0, theme::HEADER_LINE));
         let cy = full.center().y;
 
-        // ---- left / centre / right
+        // ---- left: mark + name
         let x0 = full.left() + crate::window_chrome::LIGHTS_W + 6.0;
         let mut left = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(x0, full.top()), pos2(full.center().x - 200.0, full.bottom()))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         left.spacing_mut().item_spacing.x = 9.0;
         crate::widgets::logo_mark(&mut left, 24.0, theme::TEXT);
         left.label(RichText::new("ClubCraft").size(15.0).strong().color(theme::TEXT));
-         // ---- centre: view switcher (segmented control)
+
+        // ---- centre: view switcher (segmented control)
         let views = [(View::Home, "Home", "⌘1"), (View::Library, "Library", "⌘2"), (View::Studio, "Studio", "⌘3"), (View::Live, "Live", "⌘4")];
         let (seg_w, seg_h, pad) = (92.0, 28.0, 3.0);
         let track = Rect::from_center_size(pos2(full.center().x, cy), vec2(seg_w * views.len() as f32 + 2.0 * pad, seg_h + 2.0 * pad));
@@ -1424,6 +1384,7 @@ impl App {
                 self.view = v;
             }
         }
+
         // ---- right: jobs, stems, add music, settings
         let mut right = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(track.right() + 24.0, full.top()), pos2(full.right() - 14.0, full.bottom()))).layout(egui::Layout::right_to_left(egui::Align::Center)));
         right.spacing_mut().item_spacing.x = 8.0;
@@ -1437,8 +1398,8 @@ impl App {
                 self.jobs.import(folders, true);
             }
         }
-        // stems: quality and background separation in one compact menu
         ui.add_space(2.0);
+        // stems: quality and background separation in one compact menu
         let p2 = &mut self.prefs;
         let q = match p2.stem_quality.as_str() {
             "best" => "Best",
@@ -1452,7 +1413,6 @@ impl App {
         };
         let qe = name(&p2.export_stem_quality);
         let both = if qe == q { q.to_string() } else { format!("{q} · export {qe}") };
-        // stems: quality and background separation in one compact menu
         let label = RichText::new(format!("Stems · {both}{}", if p2.separate_stems { " · auto" } else { "" })).size(12.5).color(theme::TEXT_DIM);
         ui.menu_button(label, |ui| {
             ui.set_min_width(300.0);
@@ -1686,62 +1646,5 @@ pub(crate) fn prefs_job_settings(p: &crate::prefs::Prefs) -> crate::pipeline::Se
         deep_structure: p.deep_structure,
         bpm_min: p.bpm_min,
         bpm_max: p.bpm_max,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reload_stops_at_deepest_common_folder() {
-        let lib = Library::in_memory().unwrap();
-        for (id, path) in [
-            (1, "/music/House/One.mp3"),
-            (2, "/music/Techno/Two.mp3"),
-        ] {
-            lib.upsert_track(&Track {
-                id,
-                path: path.into(),
-                hash: format!("hash-{id}"),
-                ..Default::default()
-            }).unwrap();
-        }
-
-        let mut sh = Shared::default();
-        sh.reload(&lib);
-
-        assert_eq!(sh.folders.get(std::path::Path::new("/music")).copied(), None);
-        assert_eq!(sh.folders.get(std::path::Path::new("/music/House")).copied(), Some(1));
-        assert_eq!(sh.folders.get(std::path::Path::new("/music/Techno")).copied(), Some(1));
-        assert!(!sh.folders.contains_key(std::path::Path::new("/")));
-        assert_eq!(sh.library_root.as_deref(), Some(std::path::Path::new("/music")));
-    }
-
-    #[test]
-    fn reload_walks_folders_with_no_common_library_root() {
-        let lib = Library::in_memory().unwrap();
-        for (id, path) in [
-            (1, "/Users/x/Music/House/2023/One.mp3"),
-            (2, "/Volumes/USB/House/2024/Two.mp3"),
-        ] {
-            lib.upsert_track(&Track {
-                id,
-                path: path.into(),
-                hash: format!("hash-{id}"),
-                ..Default::default()
-            }).unwrap();
-        }
-
-        let mut sh = Shared::default();
-        sh.reload(&lib);
-
-        assert_eq!(sh.library_root, None);
-        assert!(!sh.folders.contains_key(std::path::Path::new("/")));
-        assert_eq!(sh.folders.get(std::path::Path::new("/Users/x/Music/House/2023")).copied(), Some(1));
-        assert_eq!(sh.folders.get(std::path::Path::new("/Users/x/Music/House")).copied(), Some(1));
-        assert_eq!(sh.folders.get(std::path::Path::new("/Volumes/USB/House/2024")).copied(), Some(1));
-        assert_eq!(sh.folders.get(std::path::Path::new("/Volumes/USB/House")).copied(), Some(1));
-        assert_eq!(sh.folder_name_counts.get("House").copied(), Some(2));
     }
 }
